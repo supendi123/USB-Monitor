@@ -64,10 +64,10 @@ jobs:
 
               defaultConfig {
                   applicationId = "com.example.usbmonitor"
-                  minSdk = 26
+                  minSdk = 28
                   targetSdk = 34
-                  versionCode = 1
-                  versionName = "0.1"
+                  versionCode = 3
+                  versionName = "0.3"
               }
 
               compileOptions {
@@ -91,6 +91,9 @@ jobs:
 
               <uses-feature android:name="android.hardware.usb.host" android:required="false" />
               <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.BLUETOOTH" />
+              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
               <application
                   android:label="USB Monitor"
@@ -98,7 +101,8 @@ jobs:
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
-                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      android:screenOrientation="sensorLandscape"
+                      android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -111,14 +115,16 @@ jobs:
           cat > app/src/main/res/layout/activity_main.xml << 'EOF_FILE'
           <?xml version="1.0" encoding="utf-8"?>
           <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/root"
               android:layout_width="match_parent"
               android:layout_height="match_parent"
               android:background="#000000">
 
-              <SurfaceView
+              <TextureView
                   android:id="@+id/preview"
                   android:layout_width="match_parent"
-                  android:layout_height="match_parent" />
+                  android:layout_height="match_parent"
+                  android:layout_gravity="center" />
 
               <TextView
                   android:id="@+id/status"
@@ -128,6 +134,84 @@ jobs:
                   android:text="Colokkan capture card"
                   android:textColor="#FFFFFF"
                   android:textSize="16sp" />
+
+              <LinearLayout
+                  android:id="@+id/controls"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:layout_gravity="bottom"
+                  android:background="#99000000"
+                  android:orientation="vertical"
+                  android:padding="6dp">
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:orientation="horizontal">
+
+                      <Button
+                          android:id="@+id/btnRotate"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:textSize="12sp"
+                          android:text="Putar" />
+
+                      <Button
+                          android:id="@+id/btnRatio"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:textSize="12sp"
+                          android:text="Rasio Auto" />
+
+                      <Button
+                          android:id="@+id/btnCrop"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:textSize="12sp"
+                          android:text="Potong: ON" />
+
+                      <Button
+                          android:id="@+id/btnReset"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:textSize="12sp"
+                          android:text="Reset" />
+                  </LinearLayout>
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:orientation="horizontal">
+
+                      <Button
+                          android:id="@+id/btnBt"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:textSize="12sp"
+                          android:text="Bluetooth" />
+
+                      <Button
+                          android:id="@+id/btnMode"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="2"
+                          android:textSize="12sp"
+                          android:text="Mode: Lihat" />
+                  </LinearLayout>
+              </LinearLayout>
+
+              <Button
+                  android:id="@+id/btnMenu"
+                  android:layout_width="56dp"
+                  android:layout_height="48dp"
+                  android:layout_gravity="top|end"
+                  android:alpha="0.5"
+                  android:text="☰" />
           </FrameLayout>
           EOF_FILE
           mkdir -p app/src/main/java/com/example/usbmonitor
@@ -135,24 +219,90 @@ jobs:
           package com.example.usbmonitor
 
           import android.Manifest
-          import android.content.pm.PackageManager
-          import android.hardware.usb.UsbDevice
-          import android.os.Bundle
-          import android.view.SurfaceHolder
-          import android.view.SurfaceView
-          import android.view.WindowManager
-          import android.widget.TextView
           import android.app.Activity
+          import android.app.AlertDialog
+          import android.bluetooth.BluetoothDevice
+          import android.bluetooth.BluetoothHidDevice
+          import android.bluetooth.BluetoothHidDeviceAppSdpSettings
+          import android.bluetooth.BluetoothManager
+          import android.bluetooth.BluetoothProfile
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.Bitmap
+          import android.graphics.PointF
+          import android.graphics.RectF
+          import android.graphics.SurfaceTexture
+          import android.hardware.usb.UsbDevice
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.ScaleGestureDetector
+          import android.view.Surface
+          import android.view.TextureView
+          import android.view.View
+          import android.view.WindowManager
+          import android.widget.Button
+          import android.widget.FrameLayout
+          import android.widget.TextView
+          import android.widget.Toast
           import androidx.core.app.ActivityCompat
           import androidx.core.content.ContextCompat
           import com.herohan.uvcapp.CameraHelper
           import com.herohan.uvcapp.ICameraHelper
+          import kotlin.math.abs
+          import kotlin.math.cos
+          import kotlin.math.roundToInt
+          import kotlin.math.sin
 
           class MainActivity : Activity() {
 
+              companion object {
+                  const val MODE_VIEW = 0
+                  const val MODE_PAD = 1
+                  const val MODE_ABS = 2
+              }
+
               private var cameraHelper: ICameraHelper? = null
-              private lateinit var preview: SurfaceView
+              private var surface: Surface? = null
+              private val handler = Handler(Looper.getMainLooper())
+
+              private lateinit var root: FrameLayout
+              private lateinit var preview: TextureView
               private lateinit var status: TextView
+              private lateinit var controls: View
+              private lateinit var btnRatio: Button
+              private lateinit var btnCrop: Button
+              private lateinit var btnMode: Button
+
+              // ---------- Pengaturan tampilan ----------
+              private var rot = 0
+              private var zoom = 1f
+              private var panX = 0f
+              private var panY = 0f
+              private var ratioIndex = 0
+              private var frameRatio = 16f / 9f
+              private var autoCrop = true
+              private val ratios = listOf(
+                  "Auto" to 0f,
+                  "16:9" to 16f / 9f,
+                  "4:3" to 4f / 3f,
+                  "16:10" to 1.6f,
+                  "21:9" to 21f / 9f
+              )
+
+              // Hasil hitung terakhir (dipakai untuk memetakan sentuhan ke layar sumber)
+              private var curS = 1f
+              private var curR = 16f / 9f
+              private var curCr = RectF(0f, 0f, 1f, 1f)
+              private var crop = RectF(0f, 0f, 1f, 1f)
+
+              // ---------- Mode kontrol ----------
+              private var mode = MODE_VIEW
 
               private val stateCallback = object : ICameraHelper.StateCallback {
                   override fun onAttach(device: UsbDevice) {
@@ -165,12 +315,19 @@ jobs:
 
                   override fun onCameraOpen(device: UsbDevice) {
                       cameraHelper?.startPreview()
-                      cameraHelper?.addSurface(preview.holder.surface, false)
-                      runOnUiThread { status.text = "" }
+                      surface?.let { cameraHelper?.addSurface(it, false) }
+                      val sz = cameraHelper?.previewSize
+                      if (sz != null && sz.width > 0 && sz.height > 0) {
+                          frameRatio = sz.width.toFloat() / sz.height.toFloat()
+                      }
+                      runOnUiThread {
+                          status.text = ""
+                          applyTransform()
+                      }
                   }
 
                   override fun onCameraClose(device: UsbDevice) {
-                      cameraHelper?.removeSurface(preview.holder.surface)
+                      surface?.let { cameraHelper?.removeSurface(it) }
                   }
 
                   override fun onDeviceClose(device: UsbDevice) {}
@@ -184,22 +341,471 @@ jobs:
                   }
               }
 
+              // ---------- Deteksi area gambar (potong bingkai hitam) ----------
+              private var sampleBmp: Bitmap? = null
+              private var cand = RectF()
+              private var candCount = 0
+
+              private val sampler = object : Runnable {
+                  override fun run() {
+                      try {
+                          sampleFrame()
+                      } catch (ex: Exception) {
+                      }
+                      handler.postDelayed(this, 500)
+                  }
+              }
+
+              private fun sampleFrame() {
+                  if (!autoCrop || !preview.isAvailable || cameraHelper == null) return
+                  if (status.text.isNotEmpty()) return
+                  val bmp = sampleBmp ?: Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888)
+                      .also { sampleBmp = it }
+                  preview.getBitmap(bmp)
+                  val w = bmp.width
+                  val h = bmp.height
+                  val px = IntArray(w * h)
+                  bmp.getPixels(px, 0, w, 0, 0, w, h)
+                  val colCnt = IntArray(w)
+                  val rowCnt = IntArray(h)
+                  for (y in 0 until h) {
+                      for (x in 0 until w) {
+                          val c = px[y * w + x]
+                          val m = maxOf((c shr 16) and 255, (c shr 8) and 255, c and 255)
+                          if (m > 12) {
+                              colCnt[x]++
+                              rowCnt[y]++
+                          }
+                      }
+                  }
+                  var x0 = -1; var x1 = -1; var y0 = -1; var y1 = -1
+                  for (x in 0 until w) if (colCnt[x] >= 2) { if (x0 < 0) x0 = x; x1 = x + 1 }
+                  for (y in 0 until h) if (rowCnt[y] >= 3) { if (y0 < 0) y0 = y; y1 = y + 1 }
+                  if (x0 < 0 || y0 < 0) return
+                  if ((x1 - x0) < w * 0.15f || (y1 - y0) < h * 0.15f) return
+
+                  val c = RectF(x0.toFloat() / w, y0.toFloat() / h, x1.toFloat() / w, y1.toFloat() / h)
+                  // Hampir penuh = anggap penuh
+                  if (c.width() > 0.97f && c.height() > 0.97f) c.set(0f, 0f, 1f, 1f)
+
+                  val same = abs(c.left - cand.left) < 0.02f && abs(c.right - cand.right) < 0.02f &&
+                      abs(c.top - cand.top) < 0.02f && abs(c.bottom - cand.bottom) < 0.02f
+                  if (same) candCount++ else { cand = c; candCount = 1 }
+
+                  if (candCount >= 3) {
+                      val diff = abs(cand.left - crop.left) > 0.015f || abs(cand.right - crop.right) > 0.015f ||
+                          abs(cand.top - crop.top) > 0.015f || abs(cand.bottom - crop.bottom) > 0.015f
+                      if (diff) {
+                          crop = RectF(cand)
+                          runOnUiThread { applyTransform() }
+                      }
+                  }
+              }
+
+              // ---------- Gestur lihat (zoom / geser) ----------
+              private val scaleDetector by lazy {
+                  ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                      override fun onScale(d: ScaleGestureDetector): Boolean {
+                          zoom = (zoom * d.scaleFactor).coerceIn(1f, 8f)
+                          applyTransform()
+                          return true
+                      }
+                  })
+              }
+
+              private var lastX = 0f
+              private var lastY = 0f
+              private var moved = false
+
+              // ---------- Status sentuhan ----------
+              private var padMoved = false
+              private var multi = false
+              private var dragging = false
+              private var absDown = false
+              private var downAt = 0L
+              private var scrollAcc = 0f
+              private var lastN = PointF(0.5f, 0.5f)
+              private val holdRunnable = Runnable {
+                  dragging = true
+                  sendRel(1, 0, 0)
+              }
+
+              // ---------- Bluetooth HID ----------
+              private var hid: BluetoothHidDevice? = null
+              private var hidHost: BluetoothDevice? = null
+
+              private val hidDescriptor: ByteArray = intArrayOf(
+                  // Report 1: mouse relatif
+                  0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, 0x01, 0x09, 0x01, 0xA1, 0x00,
+                  0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03,
+                  0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x05, 0x81, 0x03,
+                  0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7F,
+                  0x75, 0x08, 0x95, 0x03, 0x81, 0x06, 0xC0, 0xC0,
+                  // Report 2: pointer absolut (0..32767) + roda
+                  0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, 0x02, 0x09, 0x01, 0xA1, 0x00,
+                  0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03,
+                  0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x05, 0x81, 0x03,
+                  0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xFF, 0x7F,
+                  0x75, 0x10, 0x95, 0x02, 0x81, 0x02,
+                  0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06,
+                  0xC0, 0xC0
+              ).map { it.toByte() }.toByteArray()
+
+              private val hidCallback = object : BluetoothHidDevice.Callback() {
+                  override fun onConnectionStateChanged(device: BluetoothDevice?, state: Int) {
+                      if (state == BluetoothProfile.STATE_CONNECTED) {
+                          hidHost = device
+                          toast("Bluetooth terhubung")
+                      } else if (state == BluetoothProfile.STATE_DISCONNECTED && device == hidHost) {
+                          hidHost = null
+                          toast("Bluetooth terputus")
+                      }
+                  }
+              }
+
+              private fun toast(t: String) {
+                  runOnUiThread { Toast.makeText(this, t, Toast.LENGTH_SHORT).show() }
+              }
+
+              private fun initHid() {
+                  if (hid != null) return
+                  val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+                  if (adapter == null || !adapter.isEnabled) {
+                      toast("Nyalakan Bluetooth dulu")
+                      return
+                  }
+                  adapter.getProfileProxy(this, object : BluetoothProfile.ServiceListener {
+                      override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                          if (profile != BluetoothProfile.HID_DEVICE) return
+                          val h = proxy as BluetoothHidDevice
+                          hid = h
+                          val sdp = BluetoothHidDeviceAppSdpSettings(
+                              "USB Monitor", "Layar sentuh", "USB Monitor",
+                              BluetoothHidDevice.SUBCLASS1_MOUSE, hidDescriptor
+                          )
+                          h.registerApp(sdp, null, null, ContextCompat.getMainExecutor(this@MainActivity), hidCallback)
+                      }
+
+                      override fun onServiceDisconnected(profile: Int) {
+                          hid = null
+                          hidHost = null
+                      }
+                  }, BluetoothProfile.HID_DEVICE)
+              }
+
+              private fun onBluetoothClick() {
+                  if (Build.VERSION.SDK_INT >= 31 &&
+                      checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+                  ) {
+                      requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 2)
+                      toast("Izinkan Bluetooth, lalu ketuk tombol Bluetooth lagi")
+                      return
+                  }
+                  initHid()
+                  val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter ?: return
+                  if (hid == null) {
+                      toast("Menyiapkan Bluetooth... ketuk lagi sebentar lagi")
+                      return
+                  }
+                  val bonded = adapter.bondedDevices.toList()
+                  val names = bonded.map { it.name ?: it.address }.toMutableList()
+                  names.add("+ Pasangkan perangkat baru")
+                  AlertDialog.Builder(this)
+                      .setTitle("Hubungkan ke perangkat sumber")
+                      .setItems(names.toTypedArray()) { _, i ->
+                          if (i == bonded.size) {
+                              startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                          } else {
+                              hid?.connect(bonded[i])
+                          }
+                      }
+                      .show()
+              }
+
+              private fun sendRel(btn: Int, dx: Int, dy: Int, wheel: Int = 0) {
+                  val h = hid ?: return
+                  val d = hidHost ?: return
+                  var rx = dx
+                  var ry = dy
+                  var first = true
+                  while (first || rx != 0 || ry != 0) {
+                      val sx = rx.coerceIn(-127, 127)
+                      val sy = ry.coerceIn(-127, 127)
+                      val wl = if (first) wheel.coerceIn(-127, 127) else 0
+                      h.sendReport(d, 1, byteArrayOf(btn.toByte(), sx.toByte(), sy.toByte(), wl.toByte()))
+                      rx -= sx
+                      ry -= sy
+                      first = false
+                  }
+              }
+
+              private fun sendAbs(btn: Int, nx: Float, ny: Float, wheel: Int = 0) {
+                  val h = hid ?: return
+                  val d = hidHost ?: return
+                  val x = (nx.coerceIn(0f, 1f) * 32767f).toInt()
+                  val y = (ny.coerceIn(0f, 1f) * 32767f).toInt()
+                  h.sendReport(
+                      d, 2, byteArrayOf(
+                          btn.toByte(),
+                          (x and 0xFF).toByte(), ((x shr 8) and 0x7F).toByte(),
+                          (y and 0xFF).toByte(), ((y shr 8) and 0x7F).toByte(),
+                          wheel.coerceIn(-127, 127).toByte()
+                      )
+                  )
+              }
+
+              private fun sendWheel(steps: Int) {
+                  if (mode == MODE_PAD) sendRel(0, 0, 0, steps) else sendAbs(0, lastN.x, lastN.y, steps)
+              }
+
+              // Titik layar HP -> posisi 0..1 di layar perangkat sumber
+              private fun toTarget(sx: Float, sy: Float): PointF {
+                  val vx = sx - root.width / 2f - preview.translationX
+                  val vy = sy - root.height / 2f - preview.translationY
+                  val ux = vx / (zoom * curS)
+                  val uy = vy / (zoom * curS)
+                  val th = Math.toRadians(rot.toDouble())
+                  val c = cos(th).toFloat()
+                  val s = sin(th).toFloat()
+                  val fx = ux * c + uy * s
+                  val fy = -ux * s + uy * c
+                  val nx = fx / curR + 0.5f
+                  val ny = fy + 0.5f
+                  val tx = (nx - curCr.left) / curCr.width()
+                  val ty = (ny - curCr.top) / curCr.height()
+                  return PointF(tx.coerceIn(0f, 1f), ty.coerceIn(0f, 1f))
+              }
+
+              // ---------- Penanganan sentuhan ----------
+              private fun avgX(e: MotionEvent): Float {
+                  var s = 0f
+                  for (i in 0 until e.pointerCount) s += e.getX(i)
+                  return s / e.pointerCount
+              }
+
+              private fun avgY(e: MotionEvent): Float {
+                  var s = 0f
+                  for (i in 0 until e.pointerCount) s += e.getY(i)
+                  return s / e.pointerCount
+              }
+
+              private fun handleView(e: MotionEvent) {
+                  scaleDetector.onTouchEvent(e)
+                  when (e.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> {
+                          lastX = e.x; lastY = e.y; moved = false
+                      }
+                      MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                          moved = true
+                          lastX = e.x; lastY = e.y
+                      }
+                      MotionEvent.ACTION_MOVE -> {
+                          if (e.pointerCount == 1 && !scaleDetector.isInProgress) {
+                              val dx = e.x - lastX
+                              val dy = e.y - lastY
+                              if (abs(dx) > 3f || abs(dy) > 3f) moved = true
+                              if (zoom > 1f) {
+                                  panX += dx; panY += dy
+                                  applyTransform()
+                              }
+                              lastX = e.x; lastY = e.y
+                          }
+                      }
+                      MotionEvent.ACTION_UP -> {
+                          if (!moved) toggleControls()
+                      }
+                  }
+              }
+
+              private fun scrollMove(e: MotionEvent) {
+                  val ay = avgY(e)
+                  scrollAcc += ay - lastY
+                  lastY = ay
+                  if (abs(scrollAcc) >= 24f) {
+                      padMoved = true
+                      val steps = (abs(scrollAcc) / 24f).toInt()
+                      sendWheel(if (scrollAcc > 0) steps else -steps)
+                      scrollAcc -= if (scrollAcc > 0) steps * 24f else -steps * 24f
+                  }
+              }
+
+              private fun handlePad(e: MotionEvent) {
+                  when (e.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> {
+                          lastX = e.x; lastY = e.y
+                          padMoved = false; multi = false; dragging = false
+                          downAt = e.eventTime; scrollAcc = 0f
+                          handler.postDelayed(holdRunnable, 450)
+                      }
+                      MotionEvent.ACTION_POINTER_DOWN -> {
+                          handler.removeCallbacks(holdRunnable)
+                          if (dragging) { dragging = false; sendRel(0, 0, 0) }
+                          multi = true
+                          padMoved = false
+                          scrollAcc = 0f
+                          lastX = avgX(e); lastY = avgY(e)
+                      }
+                      MotionEvent.ACTION_MOVE -> {
+                          if (e.pointerCount >= 2) {
+                              scrollMove(e)
+                          } else if (!multi) {
+                              val dx = e.x - lastX
+                              val dy = e.y - lastY
+                              if (!padMoved && abs(dx) + abs(dy) < 6f) return
+                              if (!padMoved) {
+                                  padMoved = true
+                                  if (!dragging) handler.removeCallbacks(holdRunnable)
+                              }
+                              sendRel(if (dragging) 1 else 0, (dx * 1.6f).roundToInt(), (dy * 1.6f).roundToInt())
+                              lastX = e.x; lastY = e.y
+                          }
+                      }
+                      MotionEvent.ACTION_POINTER_UP -> {
+                          if (e.pointerCount == 2 && !padMoved) {
+                              sendRel(2, 0, 0)
+                              sendRel(0, 0, 0)
+                          }
+                          padMoved = true
+                      }
+                      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                          handler.removeCallbacks(holdRunnable)
+                          if (dragging) {
+                              dragging = false
+                              sendRel(0, 0, 0)
+                          } else if (!padMoved && !multi && e.eventTime - downAt < 300) {
+                              sendRel(1, 0, 0)
+                              sendRel(0, 0, 0)
+                          }
+                      }
+                  }
+              }
+
+              private fun handleAbs(e: MotionEvent) {
+                  when (e.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> {
+                          multi = false; padMoved = false; scrollAcc = 0f
+                          lastN = toTarget(e.x, e.y)
+                          sendAbs(0, lastN.x, lastN.y)
+                          sendAbs(1, lastN.x, lastN.y)
+                          absDown = true
+                      }
+                      MotionEvent.ACTION_POINTER_DOWN -> {
+                          if (absDown) { sendAbs(0, lastN.x, lastN.y); absDown = false }
+                          multi = true; padMoved = false; scrollAcc = 0f
+                          lastY = avgY(e)
+                      }
+                      MotionEvent.ACTION_MOVE -> {
+                          if (e.pointerCount >= 2) {
+                              scrollMove(e)
+                          } else if (absDown) {
+                              lastN = toTarget(e.x, e.y)
+                              sendAbs(1, lastN.x, lastN.y)
+                          }
+                      }
+                      MotionEvent.ACTION_POINTER_UP -> {
+                          if (e.pointerCount == 2 && !padMoved) {
+                              sendAbs(2, lastN.x, lastN.y)
+                              sendAbs(0, lastN.x, lastN.y)
+                          }
+                          padMoved = true
+                      }
+                      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                          if (absDown) {
+                              sendAbs(0, lastN.x, lastN.y)
+                              absDown = false
+                          }
+                      }
+                  }
+              }
+
+              private fun toggleControls() {
+                  controls.visibility = if (controls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+              }
+
+              // ---------- Siklus hidup ----------
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                   setContentView(R.layout.activity_main)
+
+                  root = findViewById(R.id.root)
                   preview = findViewById(R.id.preview)
                   status = findViewById(R.id.status)
+                  controls = findViewById(R.id.controls)
+                  btnRatio = findViewById(R.id.btnRatio)
+                  btnCrop = findViewById(R.id.btnCrop)
+                  btnMode = findViewById(R.id.btnMode)
 
-                  preview.holder.addCallback(object : SurfaceHolder.Callback {
-                      override fun surfaceCreated(holder: SurfaceHolder) {
-                          cameraHelper?.addSurface(holder.surface, false)
+                  preview.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                      override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                          val s = Surface(st)
+                          surface = s
+                          cameraHelper?.addSurface(s, false)
                       }
-                      override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) {}
-                      override fun surfaceDestroyed(holder: SurfaceHolder) {
-                          cameraHelper?.removeSurface(holder.surface)
+
+                      override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+
+                      override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                          surface?.let { cameraHelper?.removeSurface(it) }
+                          surface?.release()
+                          surface = null
+                          return true
                       }
-                  })
+
+                      override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                  }
+
+                  findViewById<Button>(R.id.btnRotate).setOnClickListener {
+                      rot = (rot + 90) % 360
+                      applyTransform()
+                  }
+                  btnRatio.setOnClickListener {
+                      ratioIndex = (ratioIndex + 1) % ratios.size
+                      btnRatio.text = "Rasio " + ratios[ratioIndex].first
+                      applyTransform()
+                  }
+                  btnCrop.setOnClickListener {
+                      autoCrop = !autoCrop
+                      btnCrop.text = if (autoCrop) "Potong: ON" else "Potong: OFF"
+                      if (!autoCrop) {
+                          crop = RectF(0f, 0f, 1f, 1f)
+                          cand = RectF()
+                          candCount = 0
+                      }
+                      applyTransform()
+                  }
+                  findViewById<Button>(R.id.btnReset).setOnClickListener {
+                      rot = 0; zoom = 1f; panX = 0f; panY = 0f; ratioIndex = 0
+                      autoCrop = true
+                      crop = RectF(0f, 0f, 1f, 1f)
+                      btnRatio.text = "Rasio Auto"
+                      btnCrop.text = "Potong: ON"
+                      applyTransform()
+                  }
+                  findViewById<Button>(R.id.btnBt).setOnClickListener { onBluetoothClick() }
+                  btnMode.setOnClickListener {
+                      mode = (mode + 1) % 3
+                      btnMode.text = when (mode) {
+                          MODE_PAD -> "Mode: Touchpad"
+                          MODE_ABS -> "Mode: Layar sentuh"
+                          else -> "Mode: Lihat"
+                      }
+                      if (mode != MODE_VIEW && hidHost == null) {
+                          toast("Bluetooth belum terhubung")
+                      }
+                  }
+                  findViewById<Button>(R.id.btnMenu).setOnClickListener { toggleControls() }
+
+                  root.setOnTouchListener { _, e ->
+                      when (mode) {
+                          MODE_PAD -> handlePad(e)
+                          MODE_ABS -> handleAbs(e)
+                          else -> handleView(e)
+                      }
+                      true
+                  }
+
+                  root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyTransform() }
 
                   if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                       != PackageManager.PERMISSION_GRANTED
@@ -208,17 +814,69 @@ jobs:
                   }
               }
 
+              private fun applyTransform() {
+                  val w = root.width.toFloat()
+                  val h = root.height.toFloat()
+                  if (w == 0f || h == 0f) return
+
+                  val r = if (ratioIndex == 0) frameRatio else ratios[ratioIndex].second
+                  val cr = if (autoCrop) crop else RectF(0f, 0f, 1f, 1f)
+                  val rotated = rot % 180 != 0
+                  val cw = cr.width() * r
+                  val ch = cr.height()
+                  val cwr = if (rotated) ch else cw
+                  val chr = if (rotated) cw else ch
+                  val s = minOf(w / cwr, h / chr)
+
+                  curS = s
+                  curR = r
+                  curCr = RectF(cr)
+
+                  val ox = ((cr.left + cr.right) / 2f - 0.5f) * r
+                  val oy = ((cr.top + cr.bottom) / 2f - 0.5f)
+                  val th = Math.toRadians(rot.toDouble())
+                  val c = cos(th).toFloat()
+                  val sn = sin(th).toFloat()
+                  val rx = ox * c - oy * sn
+                  val ry = ox * sn + oy * c
+
+                  val lp = preview.layoutParams as FrameLayout.LayoutParams
+                  val lw = (r * s).toInt()
+                  val lh = s.toInt()
+                  if (lp.width != lw || lp.height != lh) {
+                      lp.width = lw
+                      lp.height = lh
+                      lp.gravity = Gravity.CENTER
+                      preview.layoutParams = lp
+                  }
+                  preview.rotation = rot.toFloat()
+                  preview.scaleX = zoom
+                  preview.scaleY = zoom
+                  preview.translationX = -zoom * rx * s + panX
+                  preview.translationY = -zoom * ry * s + panY
+              }
+
               override fun onStart() {
                   super.onStart()
                   if (cameraHelper == null) {
                       cameraHelper = CameraHelper().also { it.setStateCallback(stateCallback) }
                   }
+                  handler.postDelayed(sampler, 800)
               }
 
               override fun onStop() {
                   super.onStop()
+                  handler.removeCallbacks(sampler)
                   cameraHelper?.release()
                   cameraHelper = null
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  try {
+                      hid?.unregisterApp()
+                  } catch (ex: Exception) {
+                  }
               }
           }
           EOF_FILE
